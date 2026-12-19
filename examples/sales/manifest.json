@@ -1,0 +1,217 @@
+{
+  "manifestVersion": 3,
+  "id": "com.tabliqo.sales",
+  "name": "Tabliqo Sales",
+  "publisher": "Tabliqo Labs",
+  "version": "0.1.0",
+  "engine": "2.1.0",
+  "sdk": "1.10.0",
+  "platform": "macos",
+  "authority": "local",
+  "abi": 2,
+  "bridge": 2,
+  "entrypoints": {
+    "frontend": "frontend.mjs",
+    "backend": "backend.mjs"
+  },
+  "route": "quotations",
+  "permissions": [
+    "projection.read",
+    "operation.invoke"
+  ],
+  "schemaVersion": 1,
+  "collections": [
+    {
+      "name": "setup",
+      "singleton": true,
+      "fields": {
+        "seller": "text",
+        "address": "text",
+        "prefix": "text",
+        "currency": "text",
+        "zone": "text",
+        "locked": "boolean",
+        "priced": "boolean"
+      },
+      "search": [
+        "seller"
+      ]
+    },
+    {
+      "name": "customers",
+      "fields": {
+        "name": "text",
+        "code": "text",
+        "address": "text",
+        "email": "text",
+        "archived": "boolean"
+      },
+      "search": [
+        "name",
+        "code",
+        "address"
+      ],
+      "unique": "code",
+      "archived": "archived"
+    },
+    {
+      "name": "products",
+      "fields": {
+        "name": "text",
+        "sku": "text",
+        "unit": "text",
+        "priceMinor": "integer",
+        "taxBps": "integer",
+        "archived": "boolean"
+      },
+      "search": [
+        "name",
+        "sku"
+      ],
+      "unique": "sku",
+      "archived": "archived"
+    },
+    {
+      "name": "drafts",
+      "fields": {
+        "title": "text",
+        "customerId": "text",
+        "customerRevision": "integer",
+        "validThrough": "text",
+        "terms": "text",
+        "customerName": "text",
+        "customerCode": "text",
+        "customerAddress": "text",
+        "seller": "text",
+        "sellerAddress": "text",
+        "currency": "text",
+        "zone": "text",
+        "sourceId": "text"
+      },
+      "search": [
+        "title",
+        "customerCode",
+        "customerName"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "name": "configure",
+      "collection": "setup",
+      "input": {
+        "seller": "text",
+        "address": "text",
+        "prefix": "text",
+        "currency": "text",
+        "zone": "text"
+      },
+      "reads": [],
+      "access": "owner"
+    },
+    {
+      "name": "save-customer",
+      "collection": "customers",
+      "input": {
+        "name": "text",
+        "code": "text",
+        "address": "text",
+        "email": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ],
+      "access": "write"
+    },
+    {
+      "name": "save-product",
+      "collection": "products",
+      "input": {
+        "name": "text",
+        "sku": "text",
+        "unit": "text",
+        "priceMinor": "integer",
+        "taxBps": "integer"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup",
+          "writable": true
+        }
+      ],
+      "access": "write"
+    },
+    {
+      "name": "archive-customer",
+      "collection": "customers",
+      "input": {},
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ],
+      "access": "owner"
+    },
+    {
+      "name": "archive-product",
+      "collection": "products",
+      "input": {},
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ],
+      "access": "owner"
+    },
+    {
+      "name": "save-draft",
+      "collection": "drafts",
+      "input": {
+        "title": "text",
+        "customerId": "text",
+        "customerRevision": "integer",
+        "validThrough": "text",
+        "terms": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup",
+          "writable": true
+        },
+        {
+          "slot": "customer",
+          "collection": "customers",
+          "via": "customerId"
+        }
+      ],
+      "access": "write"
+    },
+    {
+      "name": "duplicate",
+      "collection": "drafts",
+      "input": {
+        "sourceId": "text",
+        "sourceRevision": "integer"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        },
+        {
+          "slot": "original",
+          "collection": "drafts",
+          "via": "sourceId"
+        }
+      ],
+      "access": "write"
+    }
+  ]
+}
