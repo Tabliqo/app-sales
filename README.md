@@ -2,7 +2,9 @@
 
 Customers, products, quotations, approvals and document output. No other Tabliqo application is required.
 
-The application ID is `com.tabliqo.sales`. Edit [the application](app/). This example installs its development tools from public npm and builds without a platform checkout.
+The application ID is `com.tabliqo.sales`. Edit [the application](app/). Sales builds with the [Tabliqo SDK 1.16.0](https://www.npmjs.com/package/@tabliqo/sdk/v/1.16.0), contracts and CLI from public npm. The lockfile pins all three packages and their integrity hashes. No platform checkout or npm login is required.
+
+For a first example, follow the studio setup test in [tests.mjs](tests.mjs) into the [pricing module](app/pricing.ts). The three lines total 942.38 after discounts and tax. The [backend](app/backend.ts) checks changes before saving a quotation. The [React screen](app/screen.tsx) handles editing and review.
 
 ## Development
 

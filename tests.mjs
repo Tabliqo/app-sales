@@ -11,6 +11,21 @@ const read = file => JSON.parse(readFileSync(file, "utf8"));
 const cli = (...args) => execFileSync(process.execPath, ["node_modules/@tabliqo/cli/dist/index.js", ...args]);
 const meta = read("package.json");
 const manifest = read("app/manifest.json");
+test("Sales uses the public SDK packages from one release", () => {
+  const { packages } = read("package-lock.json");
+  const version = meta.devDependencies["@tabliqo/sdk"];
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  for (const name of ["sdk", "contracts", "cli"]) {
+    const id = "@tabliqo/" + name;
+    const entry = packages["node_modules/" + id];
+    assert.equal(meta.devDependencies[id], version);
+    assert.equal(entry.version, version);
+    assert.equal(entry.resolved, `https://registry.npmjs.org/${id}/-/${name}-${version}.tgz`);
+    assert.match(entry.integrity, /^sha512-/);
+    assert.equal(read("node_modules/" + id + "/package.json").version, version);
+  }
+});
+
 test("package identity matches the signed application", () => {
   assert.equal(manifest.id, meta.name);
   assert.equal(manifest.version, meta.version);
