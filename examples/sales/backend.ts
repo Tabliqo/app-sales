@@ -1,11 +1,13 @@
 import type { DataCall, DataProposal } from "@tabliqo/sdk";
 import { calculate, reopen, price, stored, LineError } from "./pricing";
+import { transition, documentModel } from "./workflow";
 import { currencies, zones } from "./choices";
 
 // Only the broker can supply current records, resolve sources and commit the proposal.
 export default function sales(call: DataCall): DataProposal {
   if (call.kind === "health") return { ready: true };
   const { operation: op, current, input: v, reads } = call;
+  if (op.startsWith("document-")) return documentModel(call);
   const old = current?.values;
   const text = (key: string) => String(v[key]).trim();
   const invalid = (error: string) => ({ error });
@@ -76,6 +78,7 @@ export default function sales(call: DataCall): DataProposal {
       ...(!setup.priced ? { related: { setup: { ...setup, priced: true } } } : {}),
     };
   }
+  if (op.startsWith("review-") || op.startsWith("issue-")) return transition(call);
   if (op === "duplicate") {
     const source = reads.original;
     if (old || !source || source.revision !== v.sourceRevision)

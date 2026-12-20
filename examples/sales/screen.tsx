@@ -14,6 +14,7 @@ import {
   reopen,
   service,
 } from "./pricing";
+import { referenceInputs, expired } from "./workflow";
 import { currencies, zones } from "./choices";
 declare global {
   interface Window {
@@ -429,7 +430,39 @@ function Lines({
     </section>
   );
 }
+function statusLabel(v: DataValues) {
+  const status = String(v.status || "Draft");
+  if (!["Approved", "Sent"].includes(status)) return status;
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: String(v.zone),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const today = ["year", "month", "day"].map((k) => parts.find((p) => p.type === k)?.value).join("-");
+  return expired(v, today) ? "Expired" : status;
+}
+const actions = {
+  "review-submit": "Submit for review",
+  "review-return": "Return for changes",
+  "review-approve": "Approve",
+  "issue-send": "Mark sent",
+  "issue-accept": "Record acceptance",
+  "issue-decline": "Record decline",
+  "issue-void": "Void",
+  "document-preview": "Preview",
+  "document-pdf": "Save PDF",
+  "document-print": "Print",
+};
+type Operation = keyof typeof actions;
 function Sales() {
+  const [decision, decide] = useState<Operation>(),
+    [detail, describe] = useState("");
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => tick((n) => n + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
   const [branch, setBranch] = useState<DataRow>(),
     [access, setAccess] = useState<DataReply["access"]>();
   const [tab, setTab] = useState<Kind>("drafts"),
@@ -541,7 +574,9 @@ function Sales() {
     };
   }, [prompt, term, offset]);
   const references = JSON.stringify(
-    edit?.kind === "drafts" && !edit.historic
+    edit?.kind === "drafts" &&
+      !edit.historic &&
+      ["Draft", "In review"].includes(edit.fields.status || "Draft")
       ? [edit.fields.customerId || "", ...new Set(edit.lines.map((l) => l.ref).filter(Boolean))]
       : [],
   );
@@ -762,7 +797,7 @@ function Sales() {
   }
   useEffect(() => {
     function esc(e: KeyboardEvent) {
-      if (e.key === "Escape" && !prompt && edit && !pending) {
+      if (e.key === "Escape" && !prompt && !decision && edit && !pending) {
         e.preventDefault();
         close();
       }
@@ -772,7 +807,68 @@ function Sales() {
   });
   const f = edit?.fields ?? {};
   const customer = sources["customers/" + f.customerId];
-  const view = !canEdit || !!edit?.historic || !!edit?.original?.values.archived;
+  const status = edit?.kind === "drafts" ? statusLabel(f) : "";
+  const frozen = !!status && status !== "Draft";
+  const view = frozen || !canEdit || !!edit?.historic || !!edit?.original?.values.archived;
+  function perform(op: Operation) {
+    if (!edit?.original || changed || edit.historic || !canEdit) return;
+    const current = edit.original;
+    const input: DataValues =
+      op === "review-submit" || op === "review-approve"
+        ? referenceInputs(current.values)
+        : op.startsWith("document-")
+          ? {}
+          : { detail: detail.trim() };
+    decide(undefined);
+    void run(async () => {
+      const key = JSON.stringify([op, current.id, current.revision, input]);
+      if (retry.current?.key !== key) retry.current = { key, id: crypto.randomUUID() };
+      const result = await read(() =>
+        bridge.data({
+          kind: "command",
+          version: 2,
+          id: current.id,
+          revision: current.revision,
+          operation: op,
+          input,
+          requestId: retry.current?.id ?? "",
+        }),
+      );
+      retry.current = undefined;
+      if (result.error) {
+        report(result.message || "Action failed.");
+        if (result.error === "conflict" && result.rows[0]) compare(result.rows[0]);
+        reload((n) => n + 1);
+      } else if (op.startsWith("document-"))
+        notice(result.message || "Check the destination before trying again.");
+      else if (result.rows[0]) {
+        setEdit(entry("drafts", result.rows[0]));
+        notice("Saved locally");
+        reload((n) => n + 1);
+      }
+      focus("heading");
+    });
+  }
+  function action(op: Operation) {
+    const immediate = op.startsWith("document-") || op === "review-approve" || op === "review-submit";
+    return (
+      <button
+        key={op}
+        type="button"
+        style={op === "review-approve" || op === "review-submit" ? primary : button}
+        disabled={pending || changed || !!conflict}
+        onClick={() => {
+          if (immediate) perform(op);
+          else {
+            describe("");
+            decide(op);
+          }
+        }}
+      >
+        {actions[op]}
+      </button>
+    );
+  }
   function set(k: string, value: string) {
     if (edit) setEdit({ ...edit, fields: { ...edit.fields, [k]: value } });
     notice("");
@@ -926,9 +1022,11 @@ function Sales() {
                 {parent ? "Cancel" : "Close"}
               </button>
               <h1 id="heading" tabIndex={-1} style={titleStyle}>
-                {edit.kind === "setup"
-                  ? "Branch setup"
-                  : (view ? "View " : edit.revision ? "Edit " : "New ") + single[edit.kind]}
+                {frozen
+                  ? "Quotation"
+                  : edit.kind === "setup"
+                    ? "Branch setup"
+                    : (view ? "View " : edit.revision ? "Edit " : "New ") + single[edit.kind]}
               </h1>
               {edit.revision > 0 && <span style={caption}>Revision {edit.revision}</span>}
             </div>
@@ -942,6 +1040,52 @@ function Sales() {
               </button>
             )}
           </div>
+          {edit.kind === "drafts" && edit.original && (
+            <section style={{ ...panel, marginBottom: 14, display: "grid", gap: 10 }}>
+              <div style={spread}>
+                <div style={row}>
+                  <span style={tag}>{status}</span>
+                  <strong>{f.reference}</strong>
+                  <span style={caption}>Local only</span>
+                </div>
+                <bdi dir="ltr" style={{ color: accent, fontWeight: 700 }}>
+                  {!changed && f.currency + " " + decimal(listedTotal(edit.original.values))}
+                </bdi>
+              </div>
+              {f.lastAction && (
+                <small style={{ ...caption, overflowWrap: "anywhere" }}>
+                  {actions[f.lastAction as Operation] || "Draft saved"} · {f.actionAt} · {f.actorId}
+                </small>
+              )}
+              {f.actionDetail && <bdi style={{ overflowWrap: "anywhere" }}>{f.actionDetail}</bdi>}
+              {canEdit && !edit.historic && !changed && (
+                <div style={row}>
+                  {status === "Draft" && action("review-submit")}
+                  {status === "In review" && owner && (
+                    <>
+                      {action("review-return")}
+                      {action("review-approve")}
+                    </>
+                  )}
+                  {["Approved", "Sent", "Accepted"].includes(status) && (
+                    <>
+                      {action("document-preview")}
+                      {action("document-pdf")}
+                      {action("document-print")}
+                    </>
+                  )}
+                  {status === "Approved" && action("issue-send")}
+                  {status === "Sent" && (
+                    <>
+                      {action("issue-accept")}
+                      {action("issue-decline")}
+                    </>
+                  )}
+                  {owner && ["Approved", "Sent", "Expired"].includes(status) && action("issue-void")}
+                </div>
+              )}
+            </section>
+          )}
           {conflict && (
             <section style={{ ...panel, marginBottom: 16 }}>
               <b>Current version · Revision {conflict.revision}</b>
@@ -1115,13 +1259,15 @@ function Sales() {
                 />
                 {field("terms", "Customer terms", 2000, false, "textarea")}
                 <div style={spread}>
-                  <span style={tag}>Draft · {f.currency || branch?.values.currency}</span>
+                  <span style={tag}>
+                    {status} · {f.currency || branch?.values.currency}
+                  </span>
                   {!edit.historic && (f.customerId || edit.lines.some((line) => line.ref)) && (
                     <button style={button} type="button" onClick={() => reload((n) => n + 1)}>
                       Check sources
                     </button>
                   )}
-                  <span style={caption}>No quotation number assigned</span>
+                  <span style={caption}>{f.reference || "No quotation number assigned"}</span>
                 </div>
               </>
             )}
@@ -1159,7 +1305,7 @@ function Sales() {
                     Latest revision
                   </button>
                 )}
-                {!view && edit.kind === "drafts" && (
+                {canEdit && !edit.historic && edit.kind === "drafts" && (
                   <button style={button} type="button" onClick={() => ask("duplicate")}>
                     Duplicate as draft
                   </button>
@@ -1307,7 +1453,9 @@ function Sales() {
                       <bdi dir="ltr" style={{ fontVariantNumeric: "tabular-nums" }}>
                         {String(v.currency)} {decimal(listedTotal(v))}
                       </bdi>
-                      <span style={tag}>Draft</span>
+                      <span style={tag}>
+                        {String(v.reference || "")} {statusLabel(v)}
+                      </span>
                     </>
                   ) : (
                     <>
@@ -1328,6 +1476,45 @@ function Sales() {
           </div>
           {results && pager(page, results.more, paginate)}
         </>
+      )}
+      {decision && (
+        <Dialog title={actions[decision]} close={() => decide(undefined)}>
+          <p>
+            <bdi>
+              {f.reference || f.title} · {f.customerName}
+            </bdi>
+          </p>
+          <label style={{ display: "grid", gap: 6 }}>
+            {decision === "issue-send"
+              ? "Delivery channel"
+              : decision === "review-return" || decision === "issue-void"
+                ? "Reason (required)"
+                : "Note (optional)"}
+            <textarea
+              id="decision-detail"
+              style={input}
+              rows={3}
+              value={detail}
+              maxLength={decision === "issue-send" ? 80 : 500}
+              onChange={(e) => describe(e.target.value)}
+            />
+          </label>
+          <div style={{ ...row, marginTop: 16, justifyContent: "end" }}>
+            <button type="button" style={button} onClick={() => decide(undefined)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              style={primary}
+              disabled={
+                !detail.trim() && ["issue-send", "review-return", "issue-void"].includes(decision)
+              }
+              onClick={() => perform(decision)}
+            >
+              Confirm {actions[decision].toLowerCase()}
+            </button>
+          </div>
+        </Dialog>
       )}
       {(prompt === "choose" || prompt === "product") && edit ? (
         <Dialog title={prompt === "product" ? "Choose product" : "Choose customer"} close={cancelPrompt}>

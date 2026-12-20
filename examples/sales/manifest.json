@@ -3,7 +3,7 @@
   "id": "com.tabliqo.sales",
   "name": "Tabliqo Sales",
   "publisher": "Tabliqo Labs",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "engine": "2.1.0",
   "sdk": "1.10.0",
   "platform": "macos",
@@ -19,7 +19,7 @@
     "projection.read",
     "operation.invoke"
   ],
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "collections": [
     {
       "name": "setup",
@@ -98,7 +98,14 @@
         "rowsV1Part9": "text",
         "rowsV1Part10": "text",
         "rowsV1Part11": "text",
-        "rowsV1Part12": "text"
+        "rowsV1Part12": "text",
+        "status": "text",
+        "reference": "text",
+        "approvedRevision": "integer",
+        "actorId": "text",
+        "actionAt": "text",
+        "actionDetail": "text",
+        "lastAction": "text"
       },
       "search": [
         "title",
@@ -265,6 +272,169 @@
         }
       ],
       "access": "write"
+    },
+    {
+      "name": "review-submit",
+      "collection": "drafts",
+      "access": "write",
+      "input": {
+        "customerId": "text",
+        "rowsV1Part1": "text",
+        "rowsV1Part2": "text",
+        "rowsV1Part3": "text",
+        "rowsV1Part4": "text",
+        "rowsV1Part5": "text",
+        "rowsV1Part6": "text",
+        "rowsV1Part7": "text",
+        "rowsV1Part8": "text",
+        "rowsV1Part9": "text",
+        "rowsV1Part10": "text",
+        "rowsV1Part11": "text",
+        "rowsV1Part12": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        },
+        {
+          "slot": "customer",
+          "collection": "customers",
+          "via": "customerId"
+        },
+        {
+          "slot": "product",
+          "collection": "products",
+          "via": "rowsV1Part1"
+        }
+      ]
+    },
+    {
+      "name": "review-return",
+      "collection": "drafts",
+      "access": "owner",
+      "input": {
+        "detail": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ]
+    },
+    {
+      "name": "review-approve",
+      "collection": "drafts",
+      "access": "owner",
+      "input": {
+        "customerId": "text",
+        "rowsV1Part1": "text",
+        "rowsV1Part2": "text",
+        "rowsV1Part3": "text",
+        "rowsV1Part4": "text",
+        "rowsV1Part5": "text",
+        "rowsV1Part6": "text",
+        "rowsV1Part7": "text",
+        "rowsV1Part8": "text",
+        "rowsV1Part9": "text",
+        "rowsV1Part10": "text",
+        "rowsV1Part11": "text",
+        "rowsV1Part12": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        },
+        {
+          "slot": "customer",
+          "collection": "customers",
+          "via": "customerId"
+        },
+        {
+          "slot": "product",
+          "collection": "products",
+          "via": "rowsV1Part1"
+        }
+      ]
+    },
+    {
+      "name": "issue-send",
+      "collection": "drafts",
+      "access": "write",
+      "input": {
+        "detail": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ]
+    },
+    {
+      "name": "issue-accept",
+      "collection": "drafts",
+      "access": "write",
+      "input": {
+        "detail": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ]
+    },
+    {
+      "name": "issue-decline",
+      "collection": "drafts",
+      "access": "write",
+      "input": {
+        "detail": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ]
+    },
+    {
+      "name": "issue-void",
+      "collection": "drafts",
+      "access": "owner",
+      "input": {
+        "detail": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup"
+        }
+      ]
+    },
+    {
+      "name": "document-preview",
+      "collection": "drafts",
+      "access": "write",
+      "input": {},
+      "reads": []
+    },
+    {
+      "name": "document-pdf",
+      "collection": "drafts",
+      "access": "write",
+      "input": {},
+      "reads": []
+    },
+    {
+      "name": "document-print",
+      "collection": "drafts",
+      "access": "write",
+      "input": {},
+      "reads": []
     }
   ]
 }

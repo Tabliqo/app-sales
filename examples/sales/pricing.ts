@@ -159,7 +159,7 @@ export function price(lines: Line[]): Document {
 
 // The public v1.15.0 DataValues transport has 2,000 UTF-16 units per scalar.
 // Keep the complete block within one command, without splitting a surrogate pair.
-export function pack(rows: Line[] | Priced[], summary: DataValues): DataValues {
+export function pack(rows: DataValues[], summary: DataValues): DataValues {
   if (rows.length > maxLines) throw new LineError(-1, "lines", "Use up to 20 lines.");
   let text = JSON.stringify({ rows, summary });
   const fields: DataValues = {};
