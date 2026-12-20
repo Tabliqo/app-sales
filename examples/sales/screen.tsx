@@ -1,6 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { DataBridge, DataRequest, DataReply, DataRow, DataValues } from "@tabliqo/sdk";
+import {
+  amounts,
+  decimal,
+  inputLines,
+  LineError,
+  type Line,
+  listedTotal,
+  maxLines,
+  price,
+  product,
+  reopen,
+  service,
+} from "./pricing";
 import { currencies, zones } from "./choices";
 declare global {
   interface Window {
@@ -77,11 +90,12 @@ type Entry = {
   revision: number;
   fields: Record<string, string>;
   initial: string;
+  lines: Line[];
   original?: DataRow;
   historic?: boolean;
 };
 const label = (v: DataValues) => [v.code, v.name, v.address].filter(Boolean).join(" · ");
-const decimal = (n: unknown) => String(n).padStart(3, "0").replace(/(..)$/, ".$1");
+
 function hundredths(value: string) {
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return -1;
   const [whole, fraction = ""] = value.split(".");
@@ -90,7 +104,8 @@ function hundredths(value: string) {
 function entry(kind: Kind, r?: DataRow): Entry {
   const v = r?.values ?? {};
   const fields: Record<string, string> = {};
-  for (const [k, value] of Object.entries(v)) fields[k] = String(value);
+  for (const [k, value] of Object.entries(v)) if (!k.startsWith("rowsV1Part")) fields[k] = String(value);
+  const lines = kind === "drafts" && r ? reopen(v) : [];
   if (kind === "setup" && !r) Object.assign(fields, { currency: "USD", prefix: "MAIN", zone: "UTC" });
   if (kind === "products")
     Object.assign(fields, { price: decimal(v.priceMinor ?? 0), tax: decimal(v.taxBps ?? 0) });
@@ -99,7 +114,8 @@ function entry(kind: Kind, r?: DataRow): Entry {
     id: r?.id ?? (kind === "setup" ? "singleton" : crypto.randomUUID()),
     revision: r?.revision ?? 0,
     fields,
-    initial: JSON.stringify(fields),
+    lines,
+    initial: JSON.stringify([fields, lines]),
     original: r,
   };
 }
@@ -132,6 +148,287 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
     </dialog>
   );
 }
+function Lines({
+  lines,
+  selected,
+  select,
+  change,
+  choose,
+  sources,
+  view,
+  currency,
+}: {
+  lines: Line[];
+  selected: string;
+  select: (id: string) => void;
+  change: (lines: Line[], selected?: string) => void;
+  choose: (id?: string) => void;
+  sources: Record<string, DataRow | null>;
+  view: boolean;
+  currency: string;
+}) {
+  let priced: ReturnType<typeof price> | undefined;
+  let issue: LineError | undefined;
+  try {
+    priced = price(lines);
+  } catch (e) {
+    if (e instanceof LineError) issue = e;
+    else throw e;
+  }
+  const numeric: CSSProperties = {
+    fontVariantNumeric: "tabular-nums",
+    direction: "ltr",
+    whiteSpace: "nowrap",
+  };
+  function replace(item: Line) {
+    change(lines.map((l) => (l.id === item.id ? item : l)));
+  }
+  function move(i: number, by: number) {
+    const next = lines.slice();
+    const [part] = next.splice(i, 1);
+    if (part) {
+      next.splice(i + by, 0, part);
+      change(next, part.id);
+    }
+  }
+  const names = { gross: "Gross", discount: "Discount", net: "Net", tax: "Tax", total: "Total" };
+  return (
+    <section
+      aria-label="Quotation lines"
+      style={{ minWidth: 0, borderBlock: "1px solid " + border, paddingBlock: 16 }}
+    >
+      <div style={spread}>
+        <h2 style={{ fontSize: 17, margin: 0 }}>
+          Lines{" "}
+          <span style={tag}>
+            {lines.length} / {maxLines}
+          </span>
+        </h2>
+        {!view && (
+          <div style={row}>
+            <button
+              style={button}
+              type="button"
+              disabled={lines.length >= maxLines}
+              onClick={() => choose()}
+            >
+              Add product
+            </button>
+            <button
+              style={button}
+              type="button"
+              disabled={lines.length >= maxLines}
+              onClick={() => {
+                const line = service(crypto.randomUUID());
+                change([...lines, line], line.id);
+                requestAnimationFrame(() =>
+                  document.getElementById("line-" + lines.length + "-description")?.focus(),
+                );
+              }}
+            >
+              Add service
+            </button>
+          </div>
+        )}
+      </div>
+      {!lines.length && <p style={caption}>No lines yet. A draft can be saved with a title alone.</p>}
+      {lines.map((l, i) => {
+        const current = sources["products/" + l.ref],
+          amount = priced?.rows[i];
+        const expanded = selected === l.id;
+        const error = issue?.index === i ? issue : undefined;
+        const prefix = "line-" + i + "-";
+        function control(
+          k: "description" | "quantity" | "price" | "unit" | "discount" | "tax",
+          name: string,
+          limit = 16,
+        ) {
+          const numericField = k !== "description" && k !== "unit";
+          const locked = view || (!!l.ref && ["description", "unit", "price"].includes(k));
+          return (
+            <label style={{ display: "grid", minWidth: 0, gap: 4 }}>
+              <span style={caption}>{name}</span>
+              <input
+                id={prefix + k}
+                aria-label={"Line " + (i + 1) + " " + name}
+                style={{
+                  ...input,
+                  ...(numericField ? numeric : {}),
+                  ...(locked ? { background: bg } : {}),
+                  ...(error?.field === k ? { borderColor: alert } : {}),
+                }}
+                dir={numericField ? "ltr" : "auto"}
+                inputMode={numericField ? "decimal" : "text"}
+                readOnly={locked}
+                maxLength={limit}
+                aria-invalid={error?.field === k}
+                aria-describedby={error?.field === k ? prefix + "error" : undefined}
+                value={l[k]}
+                onChange={(e) => replace({ ...l, [k]: e.target.value })}
+              />
+            </label>
+          );
+        }
+        return (
+          <article
+            key={l.id}
+            aria-label={"Line " + (i + 1)}
+            style={{
+              marginTop: 10,
+              border: "1px solid " + (expanded ? accent : border),
+              borderRadius: 10,
+              overflowWrap: "anywhere",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => select(expanded ? "" : l.id)}
+              aria-expanded={expanded}
+              aria-controls={prefix + "editor"}
+              style={{
+                ...button,
+                ...spread,
+                width: "100%",
+                whiteSpace: "normal",
+                textAlign: "start",
+                border: 0,
+                background: expanded ? soft : paper,
+              }}
+            >
+              <span style={{ flex: "1 1 170px" }}>
+                {i + 1}. <bdi>{l.description || "New service"}</bdi>{" "}
+                <small style={caption}>{l.sku || "Service"}</small>
+              </span>
+              <bdi style={{ ...caption, ...numeric }}>
+                {l.quantity} × {l.price} · {l.discount}% off · {l.tax}% tax
+              </bdi>
+              <strong style={numeric}>
+                {amount ? decimal(amount.total) : "—"} {expanded ? "▴" : "▾"}
+              </strong>
+            </button>
+            {error && (
+              <div role="alert" id={prefix + "error"} style={{ padding: 8, color: alert }}>
+                {error.message}
+              </div>
+            )}
+            {l.ref && current !== undefined && (!current || current.revision !== l.revision) && (
+              <div style={{ padding: 12, background: bg }}>
+                <b>Product changed</b>
+                <div>
+                  Saved ·{" "}
+                  <bdi>{[l.sku, l.description, l.unit, l.price, l.sourceTax + "% tax"].join(" · ")}</bdi>
+                </div>
+                {current && (
+                  <div>
+                    Current ·{" "}
+                    <bdi>
+                      {[
+                        current.values.sku,
+                        current.values.name,
+                        current.values.unit,
+                        decimal(current.values.priceMinor),
+                        decimal(current.values.taxBps) + "% tax",
+                      ].join(" · ")}
+                    </bdi>
+                  </div>
+                )}
+                {!current || current.values.archived ? (
+                  <strong>Archived or unavailable. Replace this product before submission.</strong>
+                ) : (
+                  !view && (
+                    <button type="button" style={button} onClick={() => replace(product(current, l))}>
+                      Refresh product
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+            <div hidden={!expanded} id={prefix + "editor"} style={{ padding: 14 }}>
+              <div
+                style={{
+                  ...grid,
+                  gridTemplateColumns: "repeat(auto-fit,minmax(min(125px,100%),1fr))",
+                  gap: 10,
+                }}
+              >
+                <div style={{ gridColumn: "1 / -1" }}>{control("description", "Description", 160)}</div>
+                {control("unit", "Unit", 32)}
+                {control("quantity", "Quantity")}
+                {control("price", "Unit price")}
+                {control("discount", "Discount %")}
+                {control("tax", "Tax %")}
+              </div>
+              {amount && (
+                <div style={{ ...row, ...caption, marginTop: 12 }}>
+                  {amounts.map((k) => (
+                    <span key={k}>
+                      {names[k]} <bdi style={numeric}>{decimal(amount[k])}</bdi>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {!view && (
+                <div style={{ ...row, marginTop: 12 }}>
+                  {l.ref && (
+                    <button type="button" style={button} onClick={() => choose(l.id)}>
+                      Replace product
+                    </button>
+                  )}
+                  <button type="button" style={button} disabled={i === 0} onClick={() => move(i, -1)}>
+                    Move up
+                  </button>
+                  <button
+                    type="button"
+                    style={button}
+                    disabled={i === lines.length - 1}
+                    onClick={() => move(i, 1)}
+                  >
+                    Move down
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...button, color: alert }}
+                    onClick={() =>
+                      change(
+                        lines.filter((row) => row.id !== l.id),
+                        "",
+                      )
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
+          </article>
+        );
+      })}
+      <div aria-live="polite" style={{ ...row, justifyContent: "end", marginTop: 16, gap: 20 }}>
+        {priced ? (
+          amounts.map((k) => (
+            <div key={k} style={{ textAlign: "end" }}>
+              <span style={caption}>{names[k]}</span>
+              <div
+                id={"amount-" + k}
+                style={{
+                  ...numeric,
+                  fontWeight: 650,
+                  fontSize: k === "total" ? 19 : 15,
+                  color: k === "total" ? accent : ink,
+                }}
+              >
+                {k === "total" ? currency + " " : ""}
+                {decimal(priced.summary[k])}
+              </div>
+            </div>
+          ))
+        ) : (
+          <span style={caption}>Correct the line to calculate totals.</span>
+        )}
+      </div>
+    </section>
+  );
+}
 function Sales() {
   const [branch, setBranch] = useState<DataRow>(),
     [access, setAccess] = useState<DataReply["access"]>();
@@ -146,10 +443,19 @@ function Sales() {
     [err, report] = useState(""),
     [message, notice] = useState(""),
     [conflict, compare] = useState<DataRow>();
-  const [prompt, ask] = useState<"discard" | "archive" | "choose" | "duplicate">();
+  const [prompt, ask] = useState<"discard" | "archive" | "choose" | "product" | "duplicate">();
   const [choices, suggest] = useState<DataReply>(),
     [term, find] = useState(""),
     [offset, skip] = useState(0);
+  const copied = useRef(new Map<string, string>());
+  function copyId(id: string, i: number, line: string) {
+    const key = id + "/" + line + "/" + i;
+    const next = copied.current.get(key) ?? crypto.randomUUID();
+    copied.current.set(key, next);
+    return next;
+  }
+  const [selected, selectLine] = useState("");
+  const [sources, setSources] = useState<Record<string, DataRow | null>>({});
   const [refresh, reload] = useState(0);
   const lastField = useRef<HTMLElement | null>(null);
   const restoreRow = useRef("");
@@ -158,7 +464,7 @@ function Sales() {
     retry = useRef<{ key: string; id: string } | undefined>(undefined);
   const owner = access === "owner",
     canEdit = owner || access === "write";
-  const dirty = (e?: Entry) => !!e && JSON.stringify(e.fields) !== e.initial;
+  const dirty = (e?: Entry) => !!e && JSON.stringify([e.fields, e.lines]) !== e.initial;
   const changed = dirty(edit) || dirty(parent);
   // Serialize broker messages even when a new keystroke supersedes a pending search.
   const queue = useRef(Promise.resolve());
@@ -214,18 +520,18 @@ function Sales() {
     };
   }, [branch, tab, query, page, archived, edit, refresh]);
   useEffect(() => {
-    if (prompt !== "choose") return;
+    if (prompt !== "choose" && prompt !== "product") return;
     let live = true;
     suggest(undefined);
     const timer = setTimeout(() => {
-      read(() => list("customers", term, offset))
+      read(() => list(prompt === "product" ? "products" : "customers", term, offset))
         .then((r) => {
           if (live) suggest(r);
         })
         .catch(() => {
           if (live) {
             ask(undefined);
-            report("Customer search unavailable.");
+            report("Directory search unavailable.");
           }
         });
     }, 120);
@@ -234,6 +540,34 @@ function Sales() {
       clearTimeout(timer);
     };
   }, [prompt, term, offset]);
+  const references = JSON.stringify(
+    edit?.kind === "drafts" && !edit.historic
+      ? [edit.fields.customerId || "", ...new Set(edit.lines.map((l) => l.ref).filter(Boolean))]
+      : [],
+  );
+  useEffect(() => {
+    let live = true;
+    setSources({});
+    const [customer, ...products] = JSON.parse(references) as string[];
+    async function compareSources() {
+      const current: Record<string, DataRow | null> = {};
+      for (const [kind, id] of [
+        ["customers", customer] as const,
+        ...products.map((id) => ["products", id] as const),
+      ]) {
+        if (!id || !live) continue;
+        const result = await read(() => get(kind, id));
+        current[kind + "/" + id] = result.rows[0] ?? null;
+      }
+      if (live) setSources(current);
+    }
+    void compareSources().catch(() => {
+      if (live) report("Source comparison unavailable. Reopen the draft.");
+    });
+    return () => {
+      live = false;
+    };
+  }, [references, refresh, edit?.id]);
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
   function clear() {
     report("");
@@ -244,8 +578,18 @@ function Sales() {
   function open(kind: Kind, r?: DataRow) {
     opener.current = document.activeElement as HTMLElement;
     clear();
-    setEdit(entry(kind, r));
-    focus("heading");
+    selectLine("");
+    if (kind === "drafts" && r) {
+      void run(async () => {
+        const detail = (await read(() => get("drafts", r.id))).rows[0];
+        if (!detail) throw Error();
+        setEdit(entry(kind, detail));
+        focus("title");
+      });
+    } else {
+      setEdit(entry(kind, r));
+      focus(kind === "drafts" ? "title" : "heading");
+    }
   }
   function leave() {
     clear();
@@ -291,6 +635,15 @@ function Sales() {
     try {
       await task();
     } catch (e) {
+      if (e instanceof LineError) {
+        report(e.message);
+        const line = edit?.lines[e.index];
+        if (line) {
+          selectLine(line.id);
+          focus("line-" + e.index + "-" + e.field);
+        }
+        return;
+      }
       report(
         e instanceof Error && e.message.startsWith("Check ")
           ? e.message
@@ -336,10 +689,15 @@ function Sales() {
         operation = "save-product";
         values = { name: f.name ?? "", sku: f.sku ?? "", unit: f.unit ?? "", priceMinor, taxBps };
       } else {
-        operation = "save-draft";
+        operation = "save-lines";
         values = {
+          ...inputLines(
+            action === "copy"
+              ? edit.lines.map((l, i) => ({ ...l, id: copyId(edit.id, i, l.id) }))
+              : edit.lines,
+          ),
           title: f.title ?? "",
-          validThrough: f.validThrough ?? "",
+          validThrough: action === "copy" ? "" : (f.validThrough ?? ""),
           terms: f.terms ?? "",
           customerId: f.customerId ?? "",
           customerRevision: Number(f.customerRevision || 0),
@@ -368,6 +726,8 @@ function Sales() {
       }
       if (!saved) throw Error();
       retry.current = undefined;
+      copied.current.clear();
+      selectLine("");
       clear();
       if (parent) {
         selectCustomer(parent, saved);
@@ -411,11 +771,37 @@ function Sales() {
     return () => window.removeEventListener("keydown", esc);
   });
   const f = edit?.fields ?? {};
+  const customer = sources["customers/" + f.customerId];
   const view = !canEdit || !!edit?.historic || !!edit?.original?.values.archived;
   function set(k: string, value: string) {
     if (edit) setEdit({ ...edit, fields: { ...edit.fields, [k]: value } });
     notice("");
     report("");
+  }
+  function changeLines(lines: Line[], next = selected) {
+    if (!edit || view || pending) return;
+    setEdit({ ...edit, lines });
+    selectLine(next);
+    report("");
+    notice("");
+  }
+  function chooseProduct(id = "") {
+    selectLine(id);
+    skip(0);
+    find("");
+    suggest(undefined);
+    ask("product");
+  }
+  function addProduct(r: DataRow) {
+    if (!edit) return;
+    const old = edit.lines.find((l) => l.id === selected);
+    const item = product(r, old ?? service(crypto.randomUUID()));
+    changeLines(
+      old ? edit.lines.map((l) => (l.id === item.id ? item : l)) : [...edit.lines, item],
+      item.id,
+    );
+    ask(undefined);
+    focus("line-" + (old ? edit.lines.indexOf(old) : edit.lines.length) + "-quantity");
   }
   function field(
     k: string,
@@ -461,6 +847,7 @@ function Sales() {
     );
   }
   function tabs(kind: Kind) {
+    show(undefined);
     setTab(kind);
     search("");
     paginate(0);
@@ -523,7 +910,17 @@ function Sales() {
             if (!view) save();
           }}
         >
-          <div style={{ ...spread, marginBottom: 20 }}>
+          <div
+            style={{
+              ...spread,
+              marginBottom: 20,
+              position: "sticky",
+              top: 0,
+              zIndex: 2,
+              background: bg,
+              paddingBlock: 8,
+            }}
+          >
             <div style={row}>
               <button type="button" style={button} onClick={close} disabled={pending}>
                 {parent ? "Cancel" : "Close"}
@@ -548,6 +945,14 @@ function Sales() {
           {conflict && (
             <section style={{ ...panel, marginBottom: 16 }}>
               <b>Current version · Revision {conflict.revision}</b>
+              {edit.kind === "drafts" && (
+                <div>
+                  Saved total ·{" "}
+                  <bdi dir="ltr">
+                    {String(conflict.values.currency)} {decimal(listedTotal(conflict.values))}
+                  </bdi>
+                </div>
+              )}
               <p dir="auto" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                 {conflict.values.title
                   ? [
@@ -671,9 +1076,51 @@ function Sales() {
                     )}
                   </div>
                 </div>
+                {f.customerId &&
+                  customer !== undefined &&
+                  (!customer || customer.revision !== Number(f.customerRevision)) && (
+                    <aside style={{ ...panel, background: soft, overflowWrap: "anywhere" }}>
+                      <b>Customer changed</b>
+                      <div>
+                        Saved ·{" "}
+                        <bdi>{[f.customerCode, f.customerName, f.customerAddress].join(" · ")}</bdi>
+                      </div>
+                      <div>
+                        Current · <bdi>{customer ? label(customer.values) : "Unavailable"}</bdi>
+                      </div>
+                      {!customer || customer.values.archived ? (
+                        <strong>Archived or unavailable. Choose a replacement before submission.</strong>
+                      ) : (
+                        !view && (
+                          <button
+                            type="button"
+                            style={button}
+                            onClick={() => selectCustomer(edit, customer)}
+                          >
+                            Refresh customer
+                          </button>
+                        )
+                      )}
+                    </aside>
+                  )}
+                <Lines
+                  lines={edit.lines}
+                  selected={selected}
+                  select={selectLine}
+                  change={changeLines}
+                  choose={chooseProduct}
+                  sources={sources}
+                  view={view}
+                  currency={String(f.currency || branch?.values.currency)}
+                />
                 {field("terms", "Customer terms", 2000, false, "textarea")}
                 <div style={spread}>
                   <span style={tag}>Draft · {f.currency || branch?.values.currency}</span>
+                  {!edit.historic && (f.customerId || edit.lines.some((line) => line.ref)) && (
+                    <button style={button} type="button" onClick={() => reload((n) => n + 1)}>
+                      Check sources
+                    </button>
+                  )}
                   <span style={caption}>No quotation number assigned</span>
                 </div>
               </>
@@ -857,6 +1304,9 @@ function Sales() {
                         {v.validThrough ? "Valid through " + v.validThrough : "No expiry"} ·{" "}
                         {new Date(r.updated).toLocaleDateString()}
                       </span>
+                      <bdi dir="ltr" style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {String(v.currency)} {decimal(listedTotal(v))}
+                      </bdi>
                       <span style={tag}>Draft</span>
                     </>
                   ) : (
@@ -879,13 +1329,13 @@ function Sales() {
           {results && pager(page, results.more, paginate)}
         </>
       )}
-      {prompt === "choose" && edit ? (
-        <Dialog title="Choose customer" close={cancelPrompt}>
+      {(prompt === "choose" || prompt === "product") && edit ? (
+        <Dialog title={prompt === "product" ? "Choose product" : "Choose customer"} close={cancelPrompt}>
           <input
             autoFocus
             style={input}
-            aria-label="Find customer"
-            placeholder="Search name, code or address"
+            aria-label={prompt === "product" ? "Find product" : "Find customer"}
+            placeholder={prompt === "product" ? "Search name or SKU" : "Search name, code or address"}
             value={term}
             maxLength={120}
             onChange={(e) => {
@@ -906,12 +1356,22 @@ function Sales() {
                   overflowWrap: "anywhere",
                   marginBottom: 6,
                 }}
-                onClick={() => selectCustomer(edit, r)}
+                onClick={() => (prompt === "product" ? addProduct(r) : selectCustomer(edit, r))}
               >
-                <bdi>{label(r.values)}</bdi>
+                <bdi>
+                  {prompt === "product"
+                    ? [
+                        r.values.sku,
+                        r.values.name,
+                        decimal(r.values.priceMinor) + " / " + r.values.unit,
+                      ].join(" · ")
+                    : label(r.values)}
+                </bdi>
               </button>
             ))}
-            {choices && !choices.rows.length && "No active customers"}
+            {choices &&
+              !choices.rows.length &&
+              (prompt === "product" ? "No active products" : "No active customers")}
           </div>
           {choices && pager(offset, choices.more, skip)}
           <button type="button" style={button} onClick={cancelPrompt}>
@@ -920,7 +1380,8 @@ function Sales() {
         </Dialog>
       ) : (
         prompt &&
-        prompt !== "choose" && (
+        prompt !== "choose" &&
+        prompt !== "product" && (
           <Dialog
             title={
               prompt === "discard"
@@ -936,7 +1397,7 @@ function Sales() {
                 ? "The saved version will stay unchanged."
                 : prompt === "archive"
                   ? "Existing history stays available. New selections will exclude this entry."
-                  : "The copy keeps the customer and terms and clears the validity date."}
+                  : "The copy keeps prices, customer and terms, assigns new lines and clears the validity date."}
             </p>
             <div style={{ ...row, justifyContent: "end" }}>
               <button type="button" style={button} onClick={cancelPrompt}>

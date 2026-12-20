@@ -1,4 +1,5 @@
 import type { DataCall, DataProposal } from "@tabliqo/sdk";
+import { calculate, reopen, price, stored, LineError } from "./pricing";
 import { currencies, zones } from "./choices";
 
 // Only the broker can supply current records, resolve sources and commit the proposal.
@@ -79,9 +80,19 @@ export default function sales(call: DataCall): DataProposal {
     const source = reads.original;
     if (old || !source || source.revision !== v.sourceRevision)
       return invalid("Reopen the original draft before duplicating.");
-    return { values: { ...source.values, sourceId: source.id, validThrough: "" } };
+    const lines = reopen(source.values);
+    // Derive opaque line IDs from the new quote UUID and position. Retry is deterministic.
+    const ids = new Set(lines.map((l) => l.id));
+    const copy = lines.map((line, i) => {
+      const id = call.id.slice(0, 14) + "8" + call.id.slice(15, -2) + i.toString(16).padStart(2, "0");
+      if (ids.has(id)) throw Error("Repeated copy identity");
+      return { ...line, id };
+    });
+    return {
+      values: { ...source.values, ...stored(price(copy)), sourceId: source.id, validThrough: "" },
+    };
   }
-  if (op !== "save-draft") return invalid("Unsupported operation.");
+  if (op !== "save-draft" && op !== "save-lines") return invalid("Unsupported operation.");
   const title = text("title"),
     validThrough = text("validThrough"),
     terms = text("terms");
@@ -104,7 +115,15 @@ export default function sales(call: DataCall): DataProposal {
       : v.customerRevision !== 0)
   )
     return invalid("Select an active customer again. The customer has changed.");
+  let pricing: ReturnType<typeof stored>;
+  try {
+    const prior = old ? reopen(old) : [];
+    pricing = stored(op === "save-lines" ? calculate(v, prior, reads) : price(prior));
+  } catch (error) {
+    return invalid(error instanceof LineError ? error.message : "Check quotation lines and amounts.");
+  }
   const values = {
+    ...pricing,
     title,
     validThrough,
     terms,
@@ -114,10 +133,10 @@ export default function sales(call: DataCall): DataProposal {
     customerName: retained ? old.customerName : (customer?.values.name ?? ""),
     customerCode: retained ? old.customerCode : (customer?.values.code ?? ""),
     customerAddress: retained ? old.customerAddress : (customer?.values.address ?? ""),
-    seller: setup.seller,
-    sellerAddress: setup.address,
-    currency: setup.currency,
-    zone: setup.zone,
+    seller: old?.seller ?? setup.seller,
+    sellerAddress: old?.sellerAddress ?? setup.address,
+    currency: old?.currency ?? setup.currency,
+    zone: old?.zone ?? setup.zone,
   };
   return { values, ...(!setup.locked ? { related: { setup: { ...setup, locked: true } } } : {}) };
 }

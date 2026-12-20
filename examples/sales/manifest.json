@@ -3,7 +3,7 @@
   "id": "com.tabliqo.sales",
   "name": "Tabliqo Sales",
   "publisher": "Tabliqo Labs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engine": "2.1.0",
   "sdk": "1.10.0",
   "platform": "macos",
@@ -19,7 +19,7 @@
     "projection.read",
     "operation.invoke"
   ],
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "collections": [
     {
       "name": "setup",
@@ -86,7 +86,19 @@
         "sellerAddress": "text",
         "currency": "text",
         "zone": "text",
-        "sourceId": "text"
+        "sourceId": "text",
+        "rowsV1Part1": "text",
+        "rowsV1Part2": "text",
+        "rowsV1Part3": "text",
+        "rowsV1Part4": "text",
+        "rowsV1Part5": "text",
+        "rowsV1Part6": "text",
+        "rowsV1Part7": "text",
+        "rowsV1Part8": "text",
+        "rowsV1Part9": "text",
+        "rowsV1Part10": "text",
+        "rowsV1Part11": "text",
+        "rowsV1Part12": "text"
       },
       "search": [
         "title",
@@ -209,6 +221,47 @@
           "slot": "original",
           "collection": "drafts",
           "via": "sourceId"
+        }
+      ],
+      "access": "write"
+    },
+    {
+      "name": "save-lines",
+      "collection": "drafts",
+      "input": {
+        "title": "text",
+        "customerId": "text",
+        "customerRevision": "integer",
+        "validThrough": "text",
+        "terms": "text",
+        "rowsV1Part1": "text",
+        "rowsV1Part2": "text",
+        "rowsV1Part3": "text",
+        "rowsV1Part4": "text",
+        "rowsV1Part5": "text",
+        "rowsV1Part6": "text",
+        "rowsV1Part7": "text",
+        "rowsV1Part8": "text",
+        "rowsV1Part9": "text",
+        "rowsV1Part10": "text",
+        "rowsV1Part11": "text",
+        "rowsV1Part12": "text"
+      },
+      "reads": [
+        {
+          "slot": "setup",
+          "collection": "setup",
+          "writable": true
+        },
+        {
+          "slot": "customer",
+          "collection": "customers",
+          "via": "customerId"
+        },
+        {
+          "slot": "product",
+          "collection": "products",
+          "via": "rowsV1Part1"
         }
       ],
       "access": "write"
