@@ -75,7 +75,10 @@ const grid: CSSProperties = {
   gap: 16,
 };
 const titleStyle: CSSProperties = { fontSize: 26, letterSpacing: -0.7, margin: 0 };
+document.title = "Tabliqo Sales";
 document.body.style.margin = "0";
+// Reserve the sticky toolbar when tabbing back through a long editor.
+document.documentElement.style.scrollPaddingBlock = "92px 12px";
 document.body.style.background = bg;
 const names = {
   drafts: "Quotations",
@@ -131,8 +134,13 @@ function Dialog({ title, close, children }: { title: string; close: () => void; 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const trigger = document.activeElement;
     el.showModal();
-    return () => el.close();
+    el.querySelector("input")?.focus();
+    return () => {
+      el.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
   }, []);
   return (
     <dialog
@@ -552,7 +560,7 @@ function Sales() {
       clearTimeout(timer);
     };
   }, [branch, tab, query, page, archived, edit, refresh]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prompt !== "choose" && prompt !== "product") return;
     let live = true;
     suggest(undefined);
@@ -846,7 +854,7 @@ function Sales() {
         notice("Saved locally");
         reload((n) => n + 1);
       }
-      focus("heading");
+      focus(op.startsWith("document-") || (op === "review-approve" && result.error) ? op : "heading");
     });
   }
   function action(op: Operation) {
@@ -854,6 +862,7 @@ function Sales() {
     return (
       <button
         key={op}
+        id={op}
         type="button"
         style={op === "review-approve" || op === "review-submit" ? primary : button}
         disabled={pending || changed || !!conflict}
@@ -909,7 +918,7 @@ function Sales() {
   ) {
     const props = {
       id: k,
-      dir: "auto",
+      dir: type === "date" ? "ltr" : "auto",
       value: f[k] ?? "",
       required,
       maxLength: max,
@@ -970,6 +979,7 @@ function Sales() {
         padding: "24px clamp(20px,4vw,45px)",
         font: "14px/1.5 system-ui,sans-serif",
         color: ink,
+        overflowWrap: "anywhere",
         maxWidth: 1080,
         margin: "auto",
       }}
@@ -1519,7 +1529,6 @@ function Sales() {
       {(prompt === "choose" || prompt === "product") && edit ? (
         <Dialog title={prompt === "product" ? "Choose product" : "Choose customer"} close={cancelPrompt}>
           <input
-            autoFocus
             style={input}
             aria-label={prompt === "product" ? "Find product" : "Find customer"}
             placeholder={prompt === "product" ? "Search name or SKU" : "Search name, code or address"}
@@ -1530,7 +1539,7 @@ function Sales() {
               skip(0);
             }}
           />
-          <div style={{ marginBlock: 12, maxHeight: "40vh", overflow: "auto" }}>
+          <div style={{ marginBlock: 12, padding: 5, maxHeight: "40vh", overflow: "auto" }}>
             {choices?.rows.map((r) => (
               <button
                 type="button"
