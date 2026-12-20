@@ -1,0 +1,26 @@
+{
+  "name": "com.tabliqo.sales",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.18.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && esbuild app/screen.tsx app/backend.ts app/pricing.ts --bundle --jsx=automatic --format=esm --target=es2022 --outdir=dist",
+    "test": "npm run build && node --test tests.mjs",
+    "init": "tabliqo keygen .keys \"Tabliqo Labs\" com.tabliqo.",
+    "package": "npm run build && tabliqo bundle-app app .keys out"
+  },
+  "devDependencies": {
+    "@tabliqo/cli": "1.16.0",
+    "@tabliqo/contracts": "1.16.0",
+    "@tabliqo/sdk": "1.16.0",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.2",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "5.9.3"
+  }
+}

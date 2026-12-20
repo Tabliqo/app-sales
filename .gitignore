@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+.keys/
+.local/
+*.tabapp
+*.key
+*.pem
+*.p12
+*.pfx
+*.sqlite*
+.env
+.env.*
+.DS_Store
